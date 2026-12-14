@@ -1,0 +1,10 @@
+{
+  "$GMScript":"v1",
+  "%Name":"GMContacts_API",
+  "isCompatibility":false,
+  "isDnD":false,
+  "name":"GMContacts_API",
+  "parent":{"name":"GMContacts","path":"folders/GMContacts.yy",},
+  "resourceType":"GMScript",
+  "resourceVersion":"2.0",
+}

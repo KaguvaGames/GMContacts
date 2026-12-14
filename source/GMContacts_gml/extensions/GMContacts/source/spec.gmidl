@@ -1,0 +1,389 @@
+[gml_api]
+module GMContacts;
+
+// GMContacts: the device's contacts for GameMaker.
+//
+//   Android  ContactsContract (READ_CONTACTS; WRITE_CONTACTS only when the "Enable writing" option is on)
+//   iOS      Contacts framework (full, limited [iOS 18+] or denied access), ContactsUI picker
+//   macOS    Contacts framework (needs NSContactsUsageDescription in the app's Info.plist)
+//   HTML5    Contact Picker API (Chrome on Android): contacts_pick only
+//   Windows / Linux: every call reports Unsupported
+//
+// Flow: contacts_get_permission(ContactsAccess.Read) -> contacts_request_permission(access, callback) ->
+// contacts_query(options, callback) pages through the address book. contacts_pick(fields, multiple, callback) shows
+// the system picker and needs no permission at all. contacts_watch(callback) tells you when the address book changes.
+//
+// Every async call returns a ContactsError at once (Ok = 0) AND calls its callback exactly once, on the game thread at
+// the start of a later frame: with the result, or with success = false and the same error when it could not run.
+// Privacy: the extension never sends, stores or logs contact data. Keep it that way in your game.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------------------------------------------------
+
+[global, bind = typed_gml]
+enum ContactsError : int32
+{
+    Ok = 0,
+    Unsupported = -1,              // not available on this platform / OS version / browser
+    PermissionDenied = -2,         // no access to the address book (or to that contact, under limited access)
+    Busy = -3,                     // a permission request or a picker is already open
+    NotFound = -4,                 // no contact with that id (deleted, or hidden by limited access)
+    InvalidArgument = -5,
+    Cancelled = -6,                // the user closed the picker or the dialog
+    NoActivity = -7,               // the game's activity / view controller is not available yet
+    Failed = -8,                   // the OS reported an error: see message
+    WriteDisabled = -9,            // add / update / delete need the extension option "Enable writing"
+    InvalidHandle = -10,           // unknown image handle
+    MissingUsageDescription = -11  // iOS / macOS: NSContactsUsageDescription is missing from Info.plist
+}
+
+// contacts_get_permission's result
+[global, bind = typed_gml]
+enum ContactsPermission : int32
+{
+    Unsupported = -1,
+    NotDetermined = 0,  // never asked: contacts_request_permission shows the system dialog
+    Denied = 1,         // the user said no: only the system settings can change it (contacts_open_settings)
+    Restricted = 2,     // iOS / macOS: blocked by parental controls or a device profile
+    Limited = 3,        // iOS 18+: only the contacts the user chose are visible
+    Full = 4
+}
+
+// What a permission call is about
+[global, bind = typed_gml]
+enum ContactsAccess : int32
+{
+    Read = 0,
+    ReadWrite = 1       // Android asks for WRITE_CONTACTS too; iOS / macOS have one permission for both
+}
+
+// Bit flags: which fields to fill (add them: ContactsField.Names | ContactsField.Phones)
+[global, bind = typed_gml]
+enum ContactsField : int32
+{
+    Names = 1,          // display_name (always filled), given / middle / family name, prefix, suffix, nickname
+    Phones = 2,
+    Emails = 4,
+    Addresses = 8,
+    Organization = 16,  // organization, job_title
+    Birthday = 32,
+    Note = 64,          // iOS: needs the extension option "iOS notes entitlement" (Apple must grant it)
+    Urls = 128,
+    Thumbnail = 256,    // has_thumbnail, and thumbnail = an image handle (free it with contacts_image_free)
+    Default = 7,        // Names | Phones | Emails
+    All = 511
+}
+
+// ContactsChangeEvent.type
+[global, bind = typed_gml]
+enum ContactsChangeType : int32
+{
+    StoreChanged = 0,       // contacts were added, edited or deleted (in this app or another): query again
+    PermissionChanged = 1   // the permission changed while the game was in the background (permission = new value)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Structs
+// ---------------------------------------------------------------------------------------------------------------------
+
+[global]
+class `[[ContactsPhone]]` prototype Object
+{
+    // "mobile", "home", "work", "main", "iphone", "fax_work", "fax_home", "pager", "other", or the user's own label
+    [field] property label : string { get; set; }
+    [field] property number : string { get; set; }
+}
+
+[global]
+class `[[ContactsEmail]]` prototype Object
+{
+    // "home", "work", "other", or the user's own label
+    [field] property label : string { get; set; }
+    [field] property address : string { get; set; }
+}
+
+[global]
+class `[[ContactsAddress]]` prototype Object
+{
+    // "home", "work", "other", or the user's own label
+    [field] property label : string { get; set; }
+    [field] property street : string { get; set; }
+    [field] property city : string { get; set; }
+    [field] property region : string { get; set; }
+    [field] property postcode : string { get; set; }
+    [field] property country : string { get; set; }
+    // The whole address as one text (what the platform shows; may be the only field on the web)
+    [field] property formatted : string { get; set; }
+}
+
+// One contact. Fields that were not asked for (ContactsField) or are not set are "" / [] / false / 0.
+[global]
+class `[[Contact]]` prototype Object
+{
+    // Stable id for contacts_get / contacts_update / contacts_delete / contacts_get_thumbnail ("" on the web)
+    [field] property id : string { get; set; }
+    [field] property display_name : string { get; set; }
+    [field] property given_name : string { get; set; }
+    [field] property middle_name : string { get; set; }
+    [field] property family_name : string { get; set; }
+    [field] property name_prefix : string { get; set; }
+    [field] property name_suffix : string { get; set; }
+    [field] property nickname : string { get; set; }
+    [field] property organization : string { get; set; }
+    [field] property job_title : string { get; set; }
+    [field, type_hint = `ContactsPhone[]`]
+    property phones : gmval { get; set; }
+    [field, type_hint = `ContactsEmail[]`]
+    property emails : gmval { get; set; }
+    [field, type_hint = `ContactsAddress[]`]
+    property addresses : gmval { get; set; }
+    [field, type_hint = `string[]`]
+    property urls : gmval { get; set; }
+    // "YYYY-MM-DD", or "--MM-DD" when the year is not known; "" when none
+    [field] property birthday : string { get; set; }
+    [field] property note : string { get; set; }
+    // The contact has a photo (read it with contacts_get_thumbnail)
+    [field] property has_thumbnail : bool { get; set; }
+    // With ContactsField.Thumbnail: an image handle (> 0) of the photo, 0 when none. Free it with contacts_image_free
+    [field] property thumbnail : int32 { get; set; }
+}
+
+// contacts_add / contacts_update. Only the fields that are set are written; an array replaces the whole list.
+[global]
+class `[[ContactsInput]]` prototype Object
+{
+    [field, type_hint = `string?`]
+    property given_name : gmval { get; set; }
+    [field, type_hint = `string?`]
+    property middle_name : gmval { get; set; }
+    [field, type_hint = `string?`]
+    property family_name : gmval { get; set; }
+    [field, type_hint = `string?`]
+    property name_prefix : gmval { get; set; }
+    [field, type_hint = `string?`]
+    property name_suffix : gmval { get; set; }
+    [field, type_hint = `string?`]
+    property nickname : gmval { get; set; }
+    [field, type_hint = `string?`]
+    property organization : gmval { get; set; }
+    [field, type_hint = `string?`]
+    property job_title : gmval { get; set; }
+    [field, type_hint = `ContactsPhone[]?`]
+    property phones : gmval { get; set; }
+    [field, type_hint = `ContactsEmail[]?`]
+    property emails : gmval { get; set; }
+    [field, type_hint = `ContactsAddress[]?`]
+    property addresses : gmval { get; set; }
+    [field, type_hint = `string[]?`]
+    property urls : gmval { get; set; }
+    // "YYYY-MM-DD" or "--MM-DD"; "" removes the birthday
+    [field, type_hint = `string?`]
+    property birthday : gmval { get; set; }
+    // iOS: written only with the extension option "iOS notes entitlement"
+    [field, type_hint = `string?`]
+    property note : gmval { get; set; }
+}
+
+// contacts_query's options. Every field is optional.
+[global]
+class `[[ContactsQuery]]` prototype Object
+{
+    // Matches names (and phone numbers / email addresses where the platform can). Default "": every contact
+    [field, type_hint = `string?`]
+    property search : gmval { get; set; }
+    // ContactsField flags. Default ContactsField.Default
+    [field, type_hint = `int32?`]
+    property fields : gmval { get; set; }
+    // First match to return (sorted by display name). Default 0
+    [field, type_hint = `int32?`]
+    property offset : gmval { get; set; }
+    // Most contacts to return, 1..500. Default 50
+    [field, type_hint = `int32?`]
+    property limit : gmval { get; set; }
+}
+
+// contacts_request_permission / contacts_manage_limited_access callback argument
+[global]
+class `[[ContactsPermissionResult]]` prototype Object
+{
+    // true when the request ran (look at permission for the answer)
+    [field] property success : bool { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    // A ContactsPermission: the permission after the dialog
+    [field] property permission : int32 { get; set; }
+}
+
+// contacts_pick / contacts_query / contacts_get callback argument
+[global]
+class `[[ContactsResult]]` prototype Object
+{
+    [field] property success : bool { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    // contacts_pick: the user closed the picker without choosing (success = false, error = Cancelled)
+    [field] property cancelled : bool { get; set; }
+    [field, type_hint = `Contact[]`]
+    property contacts : gmval { get; set; }
+    // contacts_query: how many contacts match in all, the offset asked for, and whether more come after this page
+    [field] property total : int32 { get; set; }
+    [field] property offset : int32 { get; set; }
+    [field] property has_more : bool { get; set; }
+}
+
+// contacts_get_thumbnail callback argument
+[global]
+class `[[ContactsImageResult]]` prototype Object
+{
+    [field] property success : bool { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    // An image handle (> 0), 0 when the contact has no photo. Free it with contacts_image_free
+    [field] property image : int32 { get; set; }
+    [field] property width : int32 { get; set; }
+    [field] property height : int32 { get; set; }
+}
+
+// contacts_add / contacts_update / contacts_delete callback argument
+[global]
+class `[[ContactsWriteResult]]` prototype Object
+{
+    [field] property success : bool { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    // The contact's id (contacts_add: the new contact)
+    [field] property id : string { get; set; }
+}
+
+// contacts_watch callback argument
+[global]
+class `[[ContactsChangeEvent]]` prototype Object
+{
+    [field, type_hint = `ContactsChangeType`]
+    property type : gmval { get; set; }
+    // The ContactsPermission (read access) now
+    [field] property permission : int32 { get; set; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Library
+// ---------------------------------------------------------------------------------------------------------------------
+
+// "GMContacts 1.0.0 (android)" and so on
+[global, bind = typed_gml]
+function contacts_get_version() : string;
+
+// Why the last call that failed did (the text stays until another call fails)
+[global, bind = typed_gml]
+function contacts_last_error() : string;
+
+// Drops every callback, stops watching and frees every image. Called at game end by itself.
+[global, finish_fn, bind = typed_gml]
+function contacts_shutdown() : unit;
+
+// true when this platform has an address book the game can read (contacts_query, contacts_watch)
+[global, bind = typed_gml]
+function contacts_is_supported() : bool;
+
+// true when contacts_pick can show a system contact picker here
+[global, bind = typed_gml]
+function contacts_picker_is_supported() : bool;
+
+// true when contacts_add / contacts_update / contacts_delete are available (extension option "Enable writing")
+[global, bind = typed_gml]
+function contacts_write_is_enabled() : bool;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Permission
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The current ContactsPermission for that access, without asking
+[global, bind = typed_gml]
+function contacts_get_permission([type_hint = `ContactsAccess`] access : gmval) : int32;
+
+// Shows the system's permission dialog when the permission is NotDetermined (else answers at once with the current
+// permission). callback(result: ContactsPermissionResult). Android: a "Denied" can be asked again until the user ticks
+// "don't ask again"; after that, and on iOS / macOS after any "no", only contacts_open_settings helps.
+[global, bind = typed_gml]
+function contacts_request_permission([type_hint = `ContactsAccess`] access : gmval, callback : func) : int32;
+
+// iOS 18+ with Limited access: shows the system sheet where the user adds more contacts to what the game can see.
+// callback(result: ContactsPermissionResult). Unsupported elsewhere.
+[global, bind = typed_gml]
+function contacts_manage_limited_access(callback : func) : int32;
+
+// Opens this app's page in the system settings (where the user can change the permission)
+[global, bind = typed_gml]
+function contacts_open_settings() : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Picker (no permission needed)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Shows the system contact picker. fields: ContactsField flags to fill. multiple: let the user choose several (iOS and
+// the web; Android always returns one). callback(result: ContactsResult): contacts = what the user chose.
+// Android without READ_CONTACTS returns what the picked contact grants (names, phones, emails, photo).
+// The web returns only names, phones, emails, addresses and the photo, and only what the user ticks.
+[global, bind = typed_gml]
+function contacts_pick(fields : int32, multiple : bool, callback : func) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Address book (needs Read permission; under iOS limited access only the shared contacts are seen)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// One page of contacts sorted by display name. options: a ContactsQuery (or undefined for the first 50, default
+// fields). callback(result: ContactsResult) with contacts, total, offset and has_more.
+[global, bind = typed_gml]
+function contacts_query([type_hint = `ContactsQuery?`] options : gmval, callback : func) : int32;
+
+// One contact by id. callback(result: ContactsResult) with one contact, or NotFound
+[global, bind = typed_gml]
+function contacts_get(id : string, fields : int32, callback : func) : int32;
+
+// The contact's photo as an image: callback(result: ContactsImageResult). full_size = false gives the small
+// thumbnail (about 96..240 px), true the full photo when there is one.
+[global, bind = typed_gml]
+function contacts_get_thumbnail(id : string, full_size : bool, callback : func) : int32;
+
+// Starts reporting changes: callback(event: ContactsChangeEvent) when the address book changes or the permission
+// changed while the game was in the background. Calling it again replaces the callback.
+[global, bind = typed_gml]
+function contacts_watch(callback : func) : int32;
+
+[global, bind = typed_gml]
+function contacts_unwatch() : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Images (photos are RGBA, 4 bytes per pixel, rows top to bottom: buffer_set_surface ready)
+// ---------------------------------------------------------------------------------------------------------------------
+
+[global, bind = typed_gml]
+function contacts_image_width(image : int32) : int32;
+
+[global, bind = typed_gml]
+function contacts_image_height(image : int32) : int32;
+
+// Copies the pixels (width * height * 4 bytes) into the buffer at offset. Returns the bytes written, or a negative
+// ContactsError (InvalidArgument when the buffer is too small)
+[global, bind = typed_gml]
+function contacts_image_read(image : int32, [type_hint = buffer] buffer, offset : int32) : int32;
+
+[global, bind = typed_gml]
+function contacts_image_free(image : int32) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Writing (extension option "Enable writing"; needs ReadWrite permission)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Adds a contact to the device's default account. callback(result: ContactsWriteResult) with the new id
+[global, bind = typed_gml]
+function contacts_add([type_hint = `ContactsInput`] contact : gmval, callback : func) : int32;
+
+// Changes the fields that are set in `contact`. callback(result: ContactsWriteResult)
+[global, bind = typed_gml]
+function contacts_update(id : string, [type_hint = `ContactsInput`] contact : gmval, callback : func) : int32;
+
+// Deletes the contact. callback(result: ContactsWriteResult)
+[global, bind = typed_gml]
+function contacts_delete(id : string, callback : func) : int32;

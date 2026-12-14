@@ -1,0 +1,9 @@
+# build trees
+**/source/out/
+**/source/build/
+output/
+# binaries built by CMake into the extension folder
+source/GMContacts_gml/extensions/GMContacts/*.pdb
+source/GMContacts_gml/extensions/GMContacts/*.lib
+source/GMContacts_gml/extensions/GMContacts/*.exp
+.DS_Store
