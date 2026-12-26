@@ -17,6 +17,19 @@ Built with extgen. Edit only `extensions/GMContacts/source/spec.gmidl` and `sour
 (extgen's callback handles are all 0 in a browser). The script `GMContacts_web` holds the other two web fixes and is
 part of the extension: copy it into a game together with `GMContacts_API` and `ExtensionCore_api`.
 
+## When to use it
+
+**A good choice for:**
+
+- Letting a player choose a friend to invite with the phone's own contact picker, which needs no permission on Android and iOS.
+- Friend lists that need search, pages, photos and a notice when the address book changes, on Android, iOS and macOS.
+
+**Better with something else:**
+
+- Inviting friends with a link, a room code or a QR code (GMQRCode): no contacts, no permission and fewer store rules.
+- Windows and Linux games, and most browsers: there is no address book there. On the web only the picker in Chrome on Android works.
+- A release with no time to test on phones: the automatic test refuses to run on real ones, to protect the owner's contacts.
+
 ## How results come back
 
 Every operation that takes time takes a callback. The call returns a `ContactsError` at once (`Ok` means the work
