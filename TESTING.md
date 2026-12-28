@@ -40,7 +40,7 @@ the permission dialog itself and iOS limited access (both need a person).
 | macOS | `bash tools/mac/gc_run_mac.sh` (dylib + Igor + YoYo Runner) | Mac mini |
 | iOS simulator | `bash tools/mac/gc_ios_sim.sh` (xcframework + Igor `ios Package` + xcodebuild for the simulator, own simulator `gmcontacts_autotest_sim`) | Mac mini |
 | Android | `powershell -ExecutionPolicy Bypass -File tools\build_android.ps1 -Config Autotest`, then on an **emulator** only: `scp <apk> macmini:emu/apk/` and `ssh macmini 'bash ~/tools/emu_run.sh ~/emu/apk/<apk> 120 60 </dev/null'` (installs with the permissions granted, prints the autotest lines, removes the app) | laptop (build), Mac mini (Android 15 emulator) |
-| HTML5 | GameNetworkingSockets' `tools/html5_check` (Igor `HTML5 zip`, headless Edge) | laptop |
+| HTML5 | Igor `-- HTML5 zip`, then headless Edge | laptop |
 
 Traps met while making these:
 
